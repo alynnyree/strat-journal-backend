@@ -917,6 +917,16 @@ async function runScheduledTick() {
   } catch (err) {
     console.log('Sign-in reminder tick failed:', (err && err.message) || err);
   }
+  // The broker ledger, kept up to date on its own (owner, 30 Nov 2026: "Yes,
+  // keep the Schwab copy up to date automatically"). At most every four hours;
+  // append-only; its own attempt and its own catch, after the sync has
+  // renewed the Schwab pass it needs.
+  try {
+    const out = await require('./ledgerAuto').maybeAutoImport();
+    if (out && out.ran && out.summary && out.summary.status !== 'complete') console.log('Automatic ledger update:', out.summary.status, out.summary.reason);
+  } catch (err) {
+    console.log('Automatic ledger update tick failed:', (err && err.message) || err);
+  }
 }
 
 function startAutoSync(intervalCron = '*/5 * * * *') {
