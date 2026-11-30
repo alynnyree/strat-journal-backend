@@ -32,7 +32,7 @@ THE PRINCIPLE: audit RESULTS, not plans. Three layers:
    independent reviewer (a different company, free). A finding blocks only
    with a concrete, demonstrable failure (a failing test or a real example).
 
-TWO RULES:
+RULES:
 - Duplicates, wrong money figures and lost trades can NEVER be accepted as a
   "risk decision". They always block.
 - Only a remote technical risk that cannot be fixed (for example, a finding
