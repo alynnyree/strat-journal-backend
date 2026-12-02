@@ -23,6 +23,31 @@ const asObject = v => (typeof v === 'string' ? JSON.parse(v) : v);
 const NY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 const nyDate = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : NY.format(d); };
 
+// Every leaf where two copies of one Schwab record differ: its path, what
+// the first copy said, what the later one says (absent = undefined -> null
+// with present:false, so "missing" is never read as "null").
+function changedFields(a, b, path = '', out = []) {
+  const isObj = v => v !== null && typeof v === 'object';
+  if (isObj(a) && isObj(b)) {
+    const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+    for (const k of keys) {
+      const p = path ? `${path}.${k}` : k;
+      if (!(k in a)) out.push({ path: p, was: null, wasPresent: false, now: shortValue(b[k]), nowPresent: true });
+      else if (!(k in b)) out.push({ path: p, was: shortValue(a[k]), wasPresent: true, now: null, nowPresent: false });
+      else changedFields(a[k], b[k], p, out);
+    }
+    return out;
+  }
+  if (JSON.stringify(a) !== JSON.stringify(b)) out.push({ path: path || '(whole record)', was: shortValue(a), wasPresent: true, now: shortValue(b), nowPresent: true });
+  return out;
+}
+const shortValue = v => {
+  if (v === undefined) return null;
+  if (v === null || typeof v !== 'object') return typeof v === 'string' && v.length > 120 ? v.slice(0, 117) + '...' : v;
+  const t = JSON.stringify(v);
+  return t.length > 120 ? t.slice(0, 117) + '...' : t;
+};
+
 async function readOptionFills(options = {}) {
   const r = options.redis || store();
   const from = /^\d{4}-\d{2}-\d{2}$/.test(options.from || '') ? options.from : '0000-01-01';
@@ -62,16 +87,31 @@ async function readOptionFills(options = {}) {
   // A revision is Schwab handing back the same record with different
   // content: kept beside the original, never over it. Each is a contradiction
   // the check must report, not resolve.
-  const revKeys = await scanKeys(r, `${PREFIX}rev:*`);
+  const revKeys = (await scanKeys(r, `${PREFIX}rev:*`)).sort();
   const revisedIds = [...new Set(revKeys.map(k => k.slice(`${PREFIX}rev:`.length).split(':')[0]))].sort();
+  // What changed, field by field, so a revision can be judged rather than
+  // only counted. Read only; neither copy is touched or preferred.
+  const revisions = [];
+  for (const k of revKeys.slice(0, 50)) {
+    const id = k.slice(`${PREFIX}rev:`.length).split(':')[0];
+    let rev = null, orig = null;
+    try { rev = asObject(await r.get(k)); } catch (e) { rev = null; }
+    try { orig = asObject(await r.get(`${PREFIX}rec:${id}`)); } catch (e) { orig = null; }
+    if (!rev || !rev.raw || !orig || !orig.raw) {
+      revisions.push({ id, fields: null, why: !orig || !orig.raw ? 'the original copy could not be read' : 'the changed copy could not be read' });
+      continue;
+    }
+    const all = changedFields(orig.raw, rev.raw);
+    revisions.push({ id, fields: all.slice(0, 30), more: Math.max(0, all.length - 30) });
+  }
   const cov = await ledgerAuto.coverage({ redis: r });
   fills.sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return {
     readOnly: true, schema: 'ledger-option-fills/v1', from,
     coveredThrough: cov.coveredThrough, coverageBasis: cov.basis,
     automatic: cov.state ? { lastAttemptAt: cov.state.lastAttemptAt || null, lastResult: cov.state.lastResult || null } : null,
-    ledgerRecords: records, revisedIds, unreadable, fills,
+    ledgerRecords: records, revisedIds, revisions, unreadable, fills,
   };
 }
 
-module.exports = { readOptionFills, nyDate };
+module.exports = { readOptionFills, nyDate, changedFields };

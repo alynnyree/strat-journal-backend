@@ -161,6 +161,19 @@ const check = (l, c, d) => { if (c) { pass++; console.log('PASS:', l); } else { 
     check('C8 how far the ledger is known complete travels with the fills', out.coveredThrough === '2026-11-30T15:00:00.000Z' && out.coverageBasis === 'automatic');
     const all = await readOptionFills({ redis: r });
     check('C9 with no date given, every option record is returned', all.fills.length === 4);
+    check('C10 a changed copy that cannot be read says so, never "nothing changed"', out.revisions.length === 1 && out.revisions[0].fields === null && /changed copy could not be read/.test(out.revisions[0].why), out.revisions);
+    // Schwab hands the buy back later with a different status and one field gone.
+    const later = JSON.parse(JSON.stringify(buy)); later.status = 'CANCELED'; delete later.netAmount; later.transferItems[0].price = 0.13;
+    r.db.set(brokerLedger.REV('900000000001', 'def'), JSON.stringify(Object.assign(entry(later), { revisionOf: { identity: '900000000001' } })));
+    const w0 = r.writes.length;
+    const out2 = await readOptionFills({ redis: r, from: '2026-05-01' });
+    const rv = out2.revisions.find(x => x.id === '900000000001');
+    const f = rv && rv.fields;
+    check('C11 what Schwab changed is listed field by field, with both values', f && f.length === 3
+      && f.some(x => x.path === 'status' && x.was === buy.status && x.now === 'CANCELED')
+      && f.some(x => x.path === 'netAmount' && x.was === buy.netAmount && x.nowPresent === false && x.now === null)
+      && f.some(x => x.path === 'transferItems.0.price' && x.was === 0.12 && x.now === 0.13), rv);
+    check('C12 the daily check still reads the ORIGINAL copy; reading wrote nothing', out2.fills.find(x => x.id === '900000000001').netAmount === buy.netAmount && r.writes.length === w0);
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);
