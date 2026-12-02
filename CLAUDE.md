@@ -1,5 +1,72 @@
 # Strat Trading Journal — Project Context
 
+## AUDIT PROCESS -- CHANGED BY THE OWNER, 30 Nov 2026 (read this first)
+
+His words: "I approve the new audit process". It replaces the plan-review
+loop with ChatGPT, which kept returning to "what if" scenarios that no plan
+revision could ever close. Gemini reviewed the process once before he
+approved it (29 Nov); its real gaps are folded in below.
+
+THE PRINCIPLE: audit RESULTS, not plans. Three layers:
+1. GitHub checks (automatic, every change): the app's and service's rules
+   tested with practice trades -- duplicates refused, money to the cent,
+   his own edits never overwritten, every past bug re-tested, the app opens
+   without errors, the server cannot crash itself. A failing change cannot
+   go live. GitHub never sees his journal (the repo is public).
+2. The app checks his REAL journal against Schwab, every day (to be built):
+   - against the service's permanent, append-only copy of his Schwab fills
+     (the broker ledger), compared with the amounts EXACTLY as Schwab
+     recorded them -- never a figure the app recomputed with its own formula;
+   - every Schwab fill is counted across the WHOLE journal however each
+     trade got in (live sync, his broker file, typed by hand): a fill used
+     for more contracts than it holds is a duplicate;
+   - a trade is "missing" only when Schwab holds both its buy and its sell;
+     a position not yet sold is "still open";
+   - one line on the Checks page (approved): e.g. "Matches Schwab · no
+     duplicates · every change logged"; detail behind Details; if Schwab or
+     the service cannot be reached it says "not checked", never "matches".
+   - every addition, change or removal to his journal is recorded
+     permanently on the service.
+3. HIM: the final decision on every change. A reviewer is used only for big
+   changes to his EXISTING trades, one pass; Gemini is the preferred
+   independent reviewer (a different company, free). A finding blocks only
+   with a concrete, demonstrable failure (a failing test or a real example).
+
+STANDING PERMISSION TO PUBLISH -- THE OWNER, 2 Dec 2026 (his word: "Yes"),
+to the wording: "Claude may publish any change that Gemini reviewed with no
+blocking finding and whose GitHub checks pass, except changes that add,
+change or remove trades or money in my journal. Those still need my words."
+- Gemini now checks EVERY plan before it is built (his instruction, 2 Dec
+  2026), not only big changes to existing trades. Every request to Gemini
+  and its full answer are saved word for word in the app repo under
+  `audit/gemini/`. His trades, money, keys and app key are never sent.
+- Until the Gemini key is set up, nothing is published under this
+  permission: each change waits for his words, as before.
+- Still needing his words every time: anything that adds, changes or
+  removes trades or money in his journal; anything new on his screen that
+  he has not already approved; spending money; and anything only he can do
+  (Render settings, taps and tests on his phone, the Schwab sign-in).
+- DEADLINE (his words, 2 Dec 2026): the app is to be complete by Saturday
+  5 Dec 2026, 12pm (New York time assumed). "Complete" = his goal list in
+  TASKS.md, with #5 as the pop-up where he picks his play (Step 1), plus the
+  agreed features from the journal-app research. He hears only when a
+  decision is truly his.
+
+RULES:
+- Duplicates, wrong money figures and lost trades can NEVER be accepted as a
+  "risk decision". They always block.
+- Only a remote technical risk that cannot be fixed (for example, a finding
+  fixable only by changing older app versions, which cannot be changed) goes
+  to him as an explicit risk decision instead of another plan revision.
+- No weekly summary. He hears only when something needs him.
+
+THE BROKER LEDGER IS NOW KEPT UP TO DATE AUTOMATICALLY (his words, 30 Nov
+2026: "Yes, keep the Schwab copy up to date automatically"). This lifts the
+Blocker 2 restriction "NOT authorized: automatic recurring ledger imports"
+for adding new fills; it stays append-only and immutable, and a restore tool
+is still not authorized. Its last manual import was 30 Sept, so until this
+is built the daily check could not find trades missing since then.
+
 ## FREEZE IN EFFECT (since 30 September 2026) -- read this before anything else
 
 An independent audit is running. The owner makes every decision; the
@@ -32,7 +99,9 @@ Status on 30 Sept 2026:
   (`ledgerAccount.js`; the ledger is tied to one account, a server setting
   `SCHWAB_LEDGER_ACCOUNT` may name one, otherwise only a single returned
   account is used, anything else is refused), and this note.
-  NOT authorized: automatic recurring ledger imports, a restore tool.
+  NOT authorized: automatic recurring ledger imports (LIFTED 30 Nov 2026 by
+  the owner: new fills are added automatically, see AUDIT PROCESS), a restore
+  tool (still not authorized).
 - Blocker 3A: CLOSED by the auditor (30 Sept 2026). PR #82 MERGED to the
   service's main as 00341fb (content identical to the approved head
   09e4671). It added exactly two files: `tradeRebuild.js`, a PURE

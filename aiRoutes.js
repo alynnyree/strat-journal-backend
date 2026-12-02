@@ -1,7 +1,7 @@
 const express = require('express');
 const { keyOk, requireAppKey } = require('./appKey');
 const { wrap } = require('./asyncRoute');
-const { runPortfolioAnalysis, classifyStrategy, testClassifyStrategy, interpretBacktest } = require('./aiClient');
+const { runPortfolioAnalysis, answerJournalQuestion, classifyStrategy, testClassifyStrategy, interpretBacktest } = require('./aiClient');
 const { getFtfcForTrade } = require('./ftfcCheck');
 const queue = require('./classifyQueue');
 const { getValidAccessToken } = require('./auth');
@@ -210,6 +210,35 @@ router.post('/backtest', wrap(async (req, res) => {
     console.error('Backtest failed:', detail);
     res.status(500).json({ error: `Backtest failed: ${detail}` });
   }
+}));
+
+// Ask the AI about your journal (owner, 2 Dec 2026). Answers AT ONCE with a
+// job id and the phone collects the answer: a phone does not hold a
+// connection open while an AI thinks (the "Load failed" lesson). Jobs live
+// in memory for 30 minutes; a restart loses them, and the app is told so.
+const askJobs = new Map();
+const ASK_KEEP_MS = 30 * 60 * 1000;
+function sweepAsks() { const now = Date.now(); for (const [id, j] of askJobs) if (now - j.at > ASK_KEEP_MS) askJobs.delete(id); }
+router.post('/ask', wrap(async (req, res) => {
+  const b = req.body || {};
+  const question = typeof b.question === 'string' ? b.question.trim() : '';
+  const trades = Array.isArray(b.trades) ? b.trades.slice(0, 2000) : null;
+  if (!question) return res.status(400).json({ reason: 'there was no question' });
+  if (!trades) return res.status(400).json({ reason: 'no trades came with the question' });
+  sweepAsks();
+  if (askJobs.size >= 50) return res.status(429).json({ reason: 'too many questions are waiting; try again in a few minutes' });
+  const id = require('crypto').randomBytes(9).toString('hex');
+  const job = { at: Date.now(), status: 'working', answer: null, reason: null };
+  askJobs.set(id, job);
+  answerJournalQuestion(question, trades)
+    .then(r => { job.status = 'done'; job.answer = r && r.answer ? r.answer : 'The AI answered with nothing.'; job.couldAnswer = !!(r && r.couldAnswer); })
+    .catch(err => { job.status = 'failed'; job.reason = String((err && err.message) || err).slice(0, 200); });
+  res.json({ id });
+}));
+router.get('/ask/:id', wrap(async (req, res) => {
+  const j = askJobs.get(String(req.params.id));
+  if (!j) return res.status(404).json({ status: 'failed', reason: 'the service no longer has that question (it may have restarted); please ask again' });
+  res.json({ status: j.status, answer: j.answer, couldAnswer: j.couldAnswer ?? null, reason: j.reason });
 }));
 
 module.exports = router;

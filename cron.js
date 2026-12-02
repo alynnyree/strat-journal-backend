@@ -89,6 +89,10 @@ async function enrichWithFtfc(token, trades) {
         // way a timeframe is read changes.
         trade.ftfcVersion = FTFC_RULE_VERSION;
         trade.ftfcPriceAtEntry = result.priceAtEntry ?? null;
+        // Where day/week/month came from, and why any is blank (behind
+        // Details only).
+        trade.ftfcHigherFrom = result.higherFrom || null;
+        trade.ftfcHigherWhy = result.higherWhy && Object.keys(result.higherWhy).length ? result.higherWhy : null;
       }
     } catch (err) {
       console.log(`FTFC enrichment failed for ${trade.ticker}:`, err.message);
@@ -247,12 +251,16 @@ function applyClassificationToTrade(trade, result) {
   // answerable for every trade the reading has touched -- not only the
   // ones it managed to name.
   if (result.sawCandles != null) trade.stratSawCandles = result.sawCandles;
+  // Step 1: the reading itself, with its outcome and the measured
+  // candidates, so the journal can show his timeframe's combo to confirm.
+  if (result.setupReading) trade.setupReading = result.setupReading;
   // The combo (WHAT he saw) and the play (HOW he chose it) are two
   // separate answers. Either can be confident while the other is not.
   if (result.strategy) {
     trade.strat = result.strategy;
     trade.stratConfidence = result.confidence;
     trade.stratReasoning = result.reasoning;
+    trade.stratTimeframe = result.stratTimeframe || null;
   }
   if (result.play) {
     trade.play = result.play;
@@ -273,10 +281,23 @@ function applyClassificationToTrade(trade, result) {
   }
 }
 
-async function enrichWithStrategy(trades) {
+// Step 1: read only trades from after the switch-on moment, and with his
+// own pop-up answer when there is one (he named the timeframe: the AI is
+// not asked, the journal asks him to confirm the measured combo). If the
+// switch-on moment cannot be read, nothing is read at all.
+function purchasesModule() { try { return require('./purchases'); } catch (e) { return null; } }
+async function enrichWithStrategy(trades, deps = {}) {
+  const switchOnAt = await (deps.switchOnAt || require('./setupSwitch').switchOnAt)();
+  if (switchOnAt == null) return trades;
+  const purchases = deps.purchases !== undefined ? deps.purchases : purchasesModule();
+  let examples = [];
+  try { if (purchases) examples = await purchases.recentAnswers(10); } catch (e) { examples = []; }
   for (const trade of trades) {
     try {
-      const result = await classifyStrategy(trade);
+      let ownerAnswer = null;
+      const fill = Array.isArray(trade.fills) ? trade.fills[0] : null;
+      try { if (purchases && fill) ownerAnswer = await purchases.currentAnswer(String(fill)); } catch (e) { ownerAnswer = null; }
+      const result = await classifyStrategy(trade, { switchOnAt, ownerAnswer, examples });
       applyClassificationToTrade(trade, result);
     } catch (err) {
       console.log(`Strategy classification failed for ${trade.ticker}:`, err.message);
@@ -547,6 +568,10 @@ async function syncOnce() {
       checkpointKeptAt: store.last_transaction_check || null,
     };
 
+    // Step 1B: the switch-on moment (null = purchase records are not touched).
+    let switchOnAt = null;
+    try { switchOnAt = await require('./setupSwitch').switchOnAt(); } catch (e) { switchOnAt = null; }
+
     const state = await tradeStore.getState();
     // The changeover moment is set once, by the first run of this code, and
     // never moved (Step C).
@@ -567,6 +592,14 @@ async function syncOnce() {
         await enrichWithStopRule(token, trial.newPending);
       }
       for (const t of trial.newPending) enriched.set(tradeKey(t), t);
+      // Step 1B, P0: each new purchase gets its record BEFORE the save that
+      // makes it collectible, so no journal copy can collect (or delete) a
+      // trade whose purchase has no record yet. A failure here never blocks
+      // the import.
+      if (switchOnAt != null) {
+        try { await require('./purchases').beforeSave(trial.newlyOpenedLegs, { switchOnAt }); }
+        catch (err) { console.log('Purchase records (before the save) failed:', err.message); }
+      }
     }
 
     // Then the match is made again ON THE RECORD AS IT IS NOW and only the
@@ -611,6 +644,16 @@ async function syncOnce() {
       }
       return next;
     });
+
+    // Step 1B, P1/P2 then P3: confirm what was saved and send the pop-ups,
+    // then repair anything a failed tick left behind. Read-only on the queue.
+    if (switchOnAt != null) {
+      try {
+        const purchases = require('./purchases');
+        await purchases.afterSave(opened);
+        await purchases.sweep(await tradeStore.getState(), { switchOnAt });
+      } catch (err) { console.log('Purchase records (after the save) failed:', err.message); }
+    }
 
     // Only here, in the live 5-minute/streamer-triggered check — never
     // from runBackfill() below, which can surface a hundred-plus
@@ -935,6 +978,16 @@ async function runScheduledTick() {
     await checkSignInAndNotify();
   } catch (err) {
     console.log('Sign-in reminder tick failed:', (err && err.message) || err);
+  }
+  // The broker ledger, kept up to date on its own (owner, 30 Nov 2026: "Yes,
+  // keep the Schwab copy up to date automatically"). At most every four hours;
+  // append-only; its own attempt and its own catch, after the sync has
+  // renewed the Schwab pass it needs.
+  try {
+    const out = await require('./ledgerAuto').maybeAutoImport();
+    if (out && out.ran && out.summary && out.summary.status !== 'complete') console.log('Automatic ledger update:', out.summary.status, out.summary.reason);
+  } catch (err) {
+    console.log('Automatic ledger update tick failed:', (err && err.message) || err);
   }
 }
 

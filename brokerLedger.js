@@ -111,7 +111,7 @@ function entryFor(t, fp, ctx) {
 }
 
 // ---- Fetch: every kind, 30 days at a time, keeping each answer's bytes ----
-async function fetchHistory({ r, http, now, years, noPause, onResponse, tieAs }) {
+async function fetchHistory({ r, http, now, years, days, noPause, onResponse, tieAs }) {
   const tokens = await getTokens();
   if (!tokens || !tokens.access_token) throw Object.assign(new Error('Not signed in to Schwab. Reconnect to Schwab, then import again.'), { plain: true });
   if (Date.now() > (tokens.expires_at || 0)) throw Object.assign(new Error("Schwab's short-lived access pass has run out. The import does not renew it; the five-minute sync does. Try again in a few minutes."), { plain: true });
@@ -140,7 +140,10 @@ async function fetchHistory({ r, http, now, years, noPause, onResponse, tieAs })
   const windows = [];
   const got = [];
   let end = now, refusedInARow = 0;
-  const floor = now - Math.min(Math.max(years || DEFAULT_YEARS, 1), 10) * 365 * 86400000;
+  // `days` asks only for the most recent days (the automatic daily update,
+  // owner 30 Nov 2026); otherwise whole years, as the manual import always did.
+  const floor = days ? now - Math.min(Math.max(days, 1), 3650) * 86400000
+    : now - Math.min(Math.max(years || DEFAULT_YEARS, 1), 10) * 365 * 86400000;
   while (end > floor) {
     const start = Math.max(end - WINDOW_DAYS * 86400000, floor);
     const w = { from: new Date(start).toISOString(), to: new Date(end).toISOString() };
@@ -188,7 +191,8 @@ async function importLedger(options = {}) {
   const importId = at.replace(/[:.]/g, '-') + '-' + crypto.randomBytes(3).toString('hex');
   const summary = {
     importId, startedAt: at, finishedAt: null, status: 'failed', reason: null, code: CODE, schema: SCHEMA,
-    source: 'schwab-api, all transaction kinds', years: options.years || DEFAULT_YEARS,
+    source: 'schwab-api, all transaction kinds', years: options.days ? null : (options.years || DEFAULT_YEARS), days: options.days || null,
+    trigger: options.trigger || 'manual',
     windows: { asked: 0, ok: 0, refused: 0 },
     records: { fetched: 0, distinctInThisImport: 0, inserted: 0, identical: 0, revisions: 0, revisionsAlreadyKnown: 0, uncertainIdentity: 0 },
     archive: { responses: 0, recordsWritten: 0, recordsAlreadyPresent: 0, recordsFailed: 0, manifestKey: null },
@@ -205,7 +209,7 @@ async function importLedger(options = {}) {
   let fetched;
   try {
     fetched = await fetchHistory({
-      r, http, now: nowMs, years: options.years, noPause: options.noPause, tieAs: { importId, at },
+      r, http, now: nowMs, years: options.years, days: options.days, noPause: options.noPause, tieAs: { importId, at },
       onResponse: async (w, text) => {
         try { const key = await archive.putResponse(importId, w, text); summary.archive.responses++; return key; }
         catch (e) { throw Object.assign(new Error('The archive refused Schwab\'s answer, so nothing was written to the ledger: ' + whyFailed(e)), { archiveFailed: true, plain: true }); }
