@@ -32,6 +32,26 @@ THE PRINCIPLE: audit RESULTS, not plans. Three layers:
    independent reviewer (a different company, free). A finding blocks only
    with a concrete, demonstrable failure (a failing test or a real example).
 
+STANDING PERMISSION TO PUBLISH -- THE OWNER, 2 Dec 2026 (his word: "Yes"),
+to the wording: "Claude may publish any change that Gemini reviewed with no
+blocking finding and whose GitHub checks pass, except changes that add,
+change or remove trades or money in my journal. Those still need my words."
+- Gemini now checks EVERY plan before it is built (his instruction, 2 Dec
+  2026), not only big changes to existing trades. Every request to Gemini
+  and its full answer are saved word for word in the app repo under
+  `audit/gemini/`. His trades, money, keys and app key are never sent.
+- Until the Gemini key is set up, nothing is published under this
+  permission: each change waits for his words, as before.
+- Still needing his words every time: anything that adds, changes or
+  removes trades or money in his journal; anything new on his screen that
+  he has not already approved; spending money; and anything only he can do
+  (Render settings, taps and tests on his phone, the Schwab sign-in).
+- DEADLINE (his words, 2 Dec 2026): the app is to be complete by Saturday
+  5 Dec 2026, 12pm (New York time assumed). "Complete" = his goal list in
+  TASKS.md, with #5 as the pop-up where he picks his play (Step 1), plus the
+  agreed features from the journal-app research. He hears only when a
+  decision is truly his.
+
 RULES:
 - Duplicates, wrong money figures and lost trades can NEVER be accepted as a
   "risk decision". They always block.
