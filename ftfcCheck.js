@@ -368,18 +368,40 @@ async function getFtfcForTrade(accessToken, ticker, entryTimestampMs, exactPrice
     console.log('FTFC minute-data fetch failed (trade may be too old for Schwab\'s minute-data retention):', err.message);
   }
 
-  try {
-    daily = await fetchCandles(accessToken, ticker, {
-      periodType: 'year', period: 2, frequencyType: 'daily', frequency: 1, endDate: entryTimestampMs,
-    }).catch(() => []);
-    weekly = await fetchCandles(accessToken, ticker, {
-      periodType: 'year', period: 5, frequencyType: 'weekly', frequency: 1, endDate: entryTimestampMs,
-    }).catch(() => []);
-    monthly = await fetchCandles(accessToken, ticker, {
-      periodType: 'year', period: 20, frequencyType: 'monthly', frequency: 1, endDate: entryTimestampMs,
-    }).catch(() => []);
-  } catch (err) {
-    console.log('FTFC daily/weekly/monthly fetch failed:', err.message);
+  // Day, week and month. Each failure is KEPT, with Schwab's own words, and
+  // goes back on the reading (higherWhy) -- it used to be caught and thrown
+  // away, so 41 of his trades came back from a re-measure with 1D, 1W, 1M,
+  // 3M and 6M blank and nothing anywhere said why (seen 30 Nov 2026).
+  const higherWhy = {};
+  const schwabSeries = async (name, params) => {
+    try {
+      const c = await fetchCandles(accessToken, ticker, Object.assign({ endDate: entryTimestampMs }, params));
+      if (!c || !c.length) higherWhy[name] = 'Schwab answered with no candles';
+      return c || [];
+    } catch (err) {
+      const st = err && err.response && err.response.status;
+      higherWhy[name] = `Schwab refused${st ? ' (' + st + ')' : ''}: ${String((err && err.message) || err).slice(0, 120)}`;
+      return [];
+    }
+  };
+  daily = await schwabSeries('daily', { periodType: 'year', period: 2, frequencyType: 'daily', frequency: 1 });
+  weekly = await schwabSeries('weekly', { periodType: 'year', period: 5, frequencyType: 'weekly', frequency: 1 });
+  monthly = await schwabSeries('monthly', { periodType: 'year', period: 20, frequencyType: 'monthly', frequency: 1 });
+  let higherFrom = daily.length && weekly.length && monthly.length ? 'schwab' : null;
+  // When Schwab gives none of one, the provider's own DAILY bars (Alpaca,
+  // the free plan the app already uses) answer it: a week's or a month's
+  // OPEN is the open of its first trading day, and only the open is used.
+  if (!higherFrom) {
+    const fromAlpaca = await alpacaHigherSeries(ticker, entryTimestampMs);
+    if (fromAlpaca.daily) {
+      if (!daily.length) daily = fromAlpaca.daily;
+      if (!weekly.length) weekly = fromAlpaca.weekly;
+      if (!monthly.length) monthly = fromAlpaca.monthly;
+      higherFrom = 'alpaca daily bars where Schwab gave none';
+    } else {
+      higherWhy.alpaca = fromAlpaca.why;
+      higherFrom = 'none';
+    }
   }
 
   // The one price every timeframe is judged against — the last price he
@@ -413,7 +435,38 @@ async function getFtfcForTrade(accessToken, ticker, entryTimestampMs, exactPrice
   result['3M'] = directionFrom(monthGroupOpen(monthly, entryTimestampMs, 3), price);
   result['6M'] = directionFrom(monthGroupOpen(monthly, entryTimestampMs, 6), price);
 
-  return { timeframes: result, priceAtEntry: price, ...computeFtfcConfirmation(result) };
+  return { timeframes: result, priceAtEntry: price, higherFrom, higherWhy, ...computeFtfcConfirmation(result) };
 }
 
-module.exports = { getFtfcForTrade, getUnderlyingPriceAt, fetchCandles, TIMEFRAMES };
+// Day, week and month series built from the provider's own daily bars,
+// grouped by the New York calendar: each week's and month's candle carries
+// the open of its first trading day. Covers from the start of the previous
+// year, enough for the half-year (6M) bar. Answers with a reason, never a
+// bare nothing.
+const NY_PARTS = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' });
+async function alpacaHigherSeries(ticker, entryMs) {
+  try {
+    if (!(await alpaca.isReady())) return { why: 'Alpaca is not connected' };
+    const startMs = Date.UTC(new Date(entryMs).getUTCFullYear() - 1, 0, 1);
+    const bars = await alpaca.fetchBars(ticker, { daily: true, startMs, endMs: entryMs });
+    if (!bars || !bars.length) return { why: 'Alpaca answered with no daily bars' };
+    const daily = bars.filter(b => b.datetime <= entryMs).sort((a, b) => a.datetime - b.datetime);
+    const group = keyOf => {
+      const out = [], seen = new Map();
+      for (const b of daily) {
+        const k = keyOf(b.datetime);
+        if (!seen.has(k)) { const c = { datetime: b.datetime, open: b.open }; seen.set(k, c); out.push(c); }
+      }
+      return out;
+    };
+    const parts = ms => Object.fromEntries(NY_PARTS.formatToParts(new Date(ms)).map(p => [p.type, p.value]));
+    const DOW = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+    const weekKey = ms => { const p = parts(ms); const d = Date.UTC(+p.year, +p.month - 1, +p.day) - DOW[p.weekday] * 86400000; return d; };
+    const monthKey = ms => { const p = parts(ms); return p.year + '-' + p.month; };
+    return { daily, weekly: group(weekKey), monthly: group(monthKey) };
+  } catch (err) {
+    return { why: 'Alpaca refused: ' + String((err && err.message) || err).slice(0, 120) };
+  }
+}
+
+module.exports = { getFtfcForTrade, getUnderlyingPriceAt, fetchCandles, TIMEFRAMES, alpacaHigherSeries };

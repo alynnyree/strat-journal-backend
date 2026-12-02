@@ -88,6 +88,10 @@ async function enrichWithFtfc(token, trades) {
         // way a timeframe is read changes.
         trade.ftfcVersion = FTFC_RULE_VERSION;
         trade.ftfcPriceAtEntry = result.priceAtEntry ?? null;
+        // Where day/week/month came from, and why any is blank (behind
+        // Details only).
+        trade.ftfcHigherFrom = result.higherFrom || null;
+        trade.ftfcHigherWhy = result.higherWhy && Object.keys(result.higherWhy).length ? result.higherWhy : null;
       }
     } catch (err) {
       console.log(`FTFC enrichment failed for ${trade.ticker}:`, err.message);
