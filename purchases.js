@@ -56,13 +56,46 @@ function redis() {
 function useStore(r) { store = r; }
 let sender = null;
 function useSender(fn) { sender = fn; }
+// The pop-up's notification keys. Set on Render (VAPID_PUBLIC_KEY /
+// VAPID_PRIVATE_KEY) if he ever chooses to; otherwise the service makes its
+// own pair ONCE and keeps it in its storage (owner, 2 Dec 2026: work the
+// project through without stopping him for anything that is not necessary).
+// Create-only, so two copies of the service starting at once still end up
+// with ONE pair: whichever writes first wins, the other reads it back. A
+// pair is never replaced: a new one would silently cut off every phone that
+// already allowed pop-ups.
+const VAPID_KEY = 'push:vapid';
+// A real https address, not an email: Apple refuses some subjects outright.
+const VAPID_SUBJECT = 'https://alynnyree.github.io/strat-journal-app/';
+let vapidCache = null, vapidWhy = null;
 function vapid() {
   const pub = process.env.VAPID_PUBLIC_KEY, priv = process.env.VAPID_PRIVATE_KEY;
-  if (!pub || !priv) return null;
-  return { pub, priv, subject: process.env.VAPID_SUBJECT || 'mailto:owner@example.invalid' };
+  if (pub && priv) return { pub, priv, subject: process.env.VAPID_SUBJECT || VAPID_SUBJECT, from: 'settings' };
+  return vapidCache;
 }
-function defaultSender() {
+async function loadVapid() {
   const v = vapid();
+  if (v) return v;
+  const r = redis();
+  if (!r) { vapidWhy = 'the service has no storage set up, so it cannot keep notification keys'; return null; }
+  try {
+    let saved = parse(await r.get(VAPID_KEY));
+    if (!saved || !saved.pub || !saved.priv) {
+      const { publicKey, privateKey } = require('web-push').generateVAPIDKeys();
+      const fresh = { pub: publicKey, priv: privateKey, createdAt: new Date().toISOString() };
+      const created = await r.set(VAPID_KEY, JSON.stringify(fresh), { nx: true });
+      saved = created === 'OK' ? fresh : parse(await r.get(VAPID_KEY));
+    }
+    if (!saved || !saved.pub || !saved.priv) { vapidWhy = 'the saved notification keys could not be read'; return null; }
+    vapidCache = { pub: saved.pub, priv: saved.priv, subject: VAPID_SUBJECT, from: 'storage' };
+    vapidWhy = null;
+    return vapidCache;
+  } catch (e) {
+    vapidWhy = 'the notification keys could not be read or made: ' + String((e && e.message) || e).slice(0, 160);
+    return null;
+  }
+}
+function senderFor(v) {
   if (!v) return null;
   const webpush = require('web-push');
   return (subscription, payload) => webpush.sendNotification(subscription, payload,
@@ -73,7 +106,7 @@ function defaultSender() {
 const counts = { created: 0, confirmed: 0, noFillId: 0, failed: 0, pushSent: 0, pushFailed: 0, pushGone: 0, pushNotSetUp: 0 };
 const problems = [];
 function note(reason) { problems.unshift({ at: new Date().toISOString(), reason }); problems.length = Math.min(problems.length, 5); }
-function stats() { return { ...counts, notificationsSetUp: !!vapid(), recentProblems: problems.slice() }; }
+function stats() { const v = vapid(); return { ...counts, notificationsSetUp: !!v, notificationKeysFrom: v ? v.from : null, notificationKeysProblem: vapidWhy, recentProblems: problems.slice() }; }
 
 const parse = v => { if (v == null) return null; if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch (e) { return null; } };
 const asObject = h => {
@@ -232,8 +265,8 @@ function labelOf(rec) {
 }
 async function notifyPurchase(f) {
   const r = redis();
-  const send = sender || defaultSender();
-  if (!send) { counts.pushNotSetUp++; note('pop-ups are not set up on the service yet (no notification keys)'); return { sent: 0, reason: 'not set up' }; }
+  const send = sender || senderFor(await loadVapid());
+  if (!send) { counts.pushNotSetUp++; note('pop-ups could not be sent: ' + (vapidWhy || 'no notification keys')); return { sent: 0, reason: 'not set up' }; }
   const rec = await getPurchase(f);
   if (!r || !rec || !rec.confirmedAt) return { sent: 0, reason: 'no confirmed record' };
   const subs = asObject(await r.hgetall(SUBS));
@@ -331,8 +364,8 @@ router.get('/history', wrap(async (req, res) => {
   res.json({ history: await answerHistory(String(req.query.fill || '')) });
 }));
 router.get('/push/key', wrap(async (req, res) => {
-  const v = vapid();
-  res.json({ publicKey: v ? v.pub : null, reason: v ? null : 'notifications are not set up on the service yet' });
+  const v = await loadVapid();
+  res.json({ publicKey: v ? v.pub : null, reason: v ? null : (vapidWhy || 'notifications are not set up on the service yet') });
 }));
 router.post('/push/subscribe', wrap(async (req, res) => {
   const b = req.body || {};
@@ -352,6 +385,6 @@ router.post('/push/unsubscribe', wrap(async (req, res) => {
 }));
 router.get('/stats', wrap(async (req, res) => { res.json(stats()); }));
 
-module.exports = { router, createPurchase, confirmPurchase, getPurchase, submitAnswer, validateAnswer, currentAnswer, answerHistory,
+module.exports = { loadVapid, VAPID_KEY, router, createPurchase, confirmPurchase, getPurchase, submitAnswer, validateAnswer, currentAnswer, answerHistory,
   recentAnswers, waitingPurchases, skipPurchase, notifyPurchase, beforeSave, afterSave, sweep, stats, useStore, useSender,
   ANSWER_SCRIPT, PLAY_CHOICES, K };
