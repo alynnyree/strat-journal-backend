@@ -533,7 +533,7 @@ router.post('/ledger/import', wrap(async (req, res) => {
 router.get('/ledger/status', wrap(async (req, res) => {
   const { ledgerStatus } = require('./brokerLedger');
   let out;
-  try { out = await ledgerStatus(); }
+  try { out = await ledgerStatus(); out.automatic = await require('./ledgerAuto').coverage(); }
   catch (e) { out = { readOnly: true, error: 'Could not read the ledger: ' + ((e && e.message) || String(e)).slice(0, 200) }; }
   res.set('Cache-Control', 'no-store');
   res.json(out);
@@ -545,6 +545,18 @@ router.get('/ledger/verify', wrap(async (req, res) => {
   catch (e) { out = { readOnly: true, error: 'Could not verify the ledger: ' + ((e && e.message) || String(e)).slice(0, 200) }; }
   res.set('Cache-Control', 'no-store');
   res.json(out);
+}));
+
+// The daily journal check (owner, 30 Nov 2026): the ledger's option fills,
+// exactly as Schwab recorded them, and how far the ledger is known complete.
+// Reads only.
+router.get('/ledger/option-fills', wrap(async (req, res) => {
+  const { readOptionFills } = require('./ledgerFills');
+  let out;
+  try { out = await readOptionFills({ from: String(req.query.from || '') }); }
+  catch (e) { out = { readOnly: true, error: 'Could not read the ledger: ' + ((e && e.message) || String(e)).slice(0, 200) }; }
+  res.set('Cache-Control', 'no-store');
+  res.status(out.error ? 503 : 200).json(out);
 }));
 
 module.exports = router;
