@@ -559,4 +559,8 @@ router.get('/ledger/option-fills', wrap(async (req, res) => {
   res.status(out.error ? 503 : 200).json(out);
 }));
 
+// The journal's permanent change log (owner's audit process, 30 Nov 2026).
+// Behind the app key like every route here; append-only.
+router.use(require('./journalLog').router);
+
 module.exports = router;
