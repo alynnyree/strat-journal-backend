@@ -918,29 +918,50 @@ const ANALYSIS_SCHEMA = {
 // The AI Analyst feature — server-side, same as classification, so the key
 // never has to live in the browser.
 async function runPortfolioAnalysis(trades) {
+  // The money is the AFTER-FEE figure (pnlNet, Schwab's own amounts). It used
+  // to be sent pnlDollar -- profit BEFORE fees -- and never the play, the
+  // timeframe direction or the realized reward-to-risk, so it could name the
+  // wrong setup as the most profitable and could not answer which of his
+  // three plays pays (fixed 2 Dec 2026). A trade without an after-fee figure
+  // is sent with afterFees null, and the prompt says to leave it out.
   const compact = trades.map(t => ({
-    ticker: t.ticker, dir: t.dir, strat: t.strat, entryDate: t.entryDate, exitDate: t.exitDate,
-    optEntry: t.optEntry, optExit: t.optExit, undEntry: t.undEntry, undExit: t.undExit,
-    stop: t.stop, rrPlanned: t.rrPlanned, ftfcConfirmed: t.ftfcConfirmed, ftfcRun: t.ftfcRun,
-    pnlDollar: t.pnlDollar != null ? Math.round(t.pnlDollar * 100) / 100 : null,
-    pnlPercent: t.pnlPercent != null ? Math.round(t.pnlPercent * 10) / 10 : null,
+    ticker: t.ticker, dir: t.dir, combo: t.strat, play: t.play || null, entryDate: t.entryDate, exitDate: t.exitDate,
+    entryTime: t.entryTime || null, optEntry: t.optEntry, optExit: t.optExit, undEntry: t.undEntry, undExit: t.undExit,
+    stop: t.stop, rrPlanned: t.rrPlanned, realizedRR: t.realizedRR ?? null,
+    ftfcConfirmed: t.ftfcConfirmed, ftfcRun: t.ftfcRun, ftfcDirection: t.ftfcDirection || null,
+    afterFees: t.pnlNet != null ? Math.round(t.pnlNet * 100) / 100 : null,
+    mistakes: Array.isArray(t.mistakes) ? t.mistakes : [], rulesFollowed: t.rulesFollowed ?? null, feeling: t.feeling || null,
     winLoss: t.winLoss, notes: t.notes,
   }));
 
   const prompt = `You are a trading performance analyst reviewing a trader's Strat-methodology options journal.
 Data (JSON array of trades): ${JSON.stringify(compact)}
 
+Money: use ONLY "afterFees" (profit after fees, from the broker's own records). A trade whose afterFees is null has no known result: leave it out of every money and win-rate figure and say how many were left out.
+"play" is which of his three plays it was (Broadening Formation Scalp, FTFC Direction Play, 2s Turning Into 3s); "combo" is the Strat candle combination. "ftfcDirection" is which way the timeframes agreed at entry (compare it with "dir": Long with bull, Short with bear, is trading with them). "mistakes", "rulesFollowed" and "feeling" are his own review of the trade; null means he did not answer, which is not the same as no.
+
 Analyze for:
-1. Most profitable vs least profitable Strat setup types (by $ and win rate)
-2. Whether FTFC-confirmed trades outperform non-confirmed ones
-3. Signs of late or early entries (infer from notes and stop/entry/exit spread)
-4. Trades taken with planned R:R below 2:1 and how those performed vs trades at/above 2:1
-5. Signs the trader exited before a reasonable target (infer from notes and small realized gains relative to planned R:R)
+1. Which of his three plays pays best and worst (after fees, and wins out of trades)
+2. Most and least profitable Strat combos (by after-fee money and win rate)
+3. Whether trading WITH the timeframes' agreement outperforms trading against it or without it
+4. Signs of late or early entries (from notes, mistakes, stop/entry/exit spread)
+5. What his tagged mistakes, rule-following and feelings cost or earned him, where he has answered
 6. One or two concrete, specific recommendations
 
-Write "summary" as a 2-3 sentence overview, and "insights" as a list of specific, data-grounded findings — not generic advice.`;
+Write "summary" as a 2-3 sentence overview, and "insights" as a list of specific, data-grounded findings with the numbers -- not generic advice. Never invent a figure that is not in the data.`;
 
   return callGeminiJson(prompt, ANALYSIS_SCHEMA, 8000);
 }
 
-module.exports = { classifyStrategy, classifyForTest, readSetup, runClassification, barsBeforeEntry, legacyFrom, storedReading, testClassifyStrategy, runPortfolioAnalysis, interpretBacktest, STRATEGIES, PLAYS };
+// "Ask the AI about your journal" (owner, 2 Dec 2026). Answers ONLY from the
+// trades given, and says so when they cannot answer the question.
+const ASK_SCHEMA = { type: 'OBJECT', properties: { answer: { type: 'STRING' }, couldAnswer: { type: 'BOOLEAN' } }, required: ['answer', 'couldAnswer'] };
+async function answerJournalQuestion(question, trades) {
+  const prompt = `You answer a trader's question about his own options trading journal, using ONLY the data below.
+Rules: money is "afterFees" (after fees, from the broker); a null afterFees means the result is not known -- leave it out and say how many were left out. A null "rulesFollowed" or "feeling" means he did not answer. Quote the numbers you use. If the data cannot answer the question, set couldAnswer false and say exactly what is missing. Plain words, no jargon, at most 8 sentences.
+Question: ${JSON.stringify(String(question).slice(0, 1000))}
+Trades (JSON): ${JSON.stringify(trades)}`;
+  return callGeminiJson(prompt, ASK_SCHEMA, 3000);
+}
+
+module.exports = { classifyStrategy, classifyForTest, readSetup, runClassification, barsBeforeEntry, legacyFrom, storedReading, testClassifyStrategy, runPortfolioAnalysis, answerJournalQuestion, interpretBacktest, STRATEGIES, PLAYS };
