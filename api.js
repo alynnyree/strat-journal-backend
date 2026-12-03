@@ -562,5 +562,7 @@ router.get('/ledger/option-fills', wrap(async (req, res) => {
 // The journal's permanent change log (owner's audit process, 30 Nov 2026).
 // Behind the app key like every route here; append-only.
 router.use(require('./journalLog').router);
+// One journal on all his devices (plan B, 3 Dec 2026): the shared, append-only list.
+router.use(require('./journalSync').router);
 
 module.exports = router;
