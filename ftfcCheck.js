@@ -41,7 +41,10 @@ async function fetchCandles(accessToken, symbol, { periodType, period, frequency
       startMs: endMs - days * 24 * 60 * 60 * 1000,
       endMs,
     });
-    if (bars && bars.length) return bars;
+    // Nothing after the moment asked about: a bar starting later must never
+    // answer for it (the provider is asked to stop there; this makes sure).
+    const upTo = (bars || []).filter(b => b && b.datetime <= endMs);
+    if (upTo.length) return upTo;
   }
   const data = await schwabMarketGet('/pricehistory', accessToken, {
     symbol, periodType, period, frequencyType, frequency, endDate, needExtendedHoursData: false,
