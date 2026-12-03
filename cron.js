@@ -100,6 +100,33 @@ async function enrichWithFtfc(token, trades) {
   return trades;
 }
 
+// FTFC AT THE EXIT (owner, 2-3 Dec 2026: "I still want did FTFC still hold
+// at my exit"; plan A, Gemini PASS 2026-12-03-27). The same thirteen-
+// timeframe reading, taken at the moment of the SALE, stored BESIDE the
+// entry reading (ftfcExit) and never over it. Nothing after the exit is
+// used. Measured once per rule version; a trade with no sale time gets no
+// reading. Minute bars come from the provider first (years deep) and Schwab
+// second, exactly as for the entry reading (fetchCandles).
+async function enrichWithFtfcExit(token, trades) {
+  for (const trade of trades) {
+    try {
+      if (!trade.exitTimestamp) continue;
+      const exactExitPrice = trade.undExitExact === true ? trade.undExit : null;
+      const r = await getFtfcForTrade(token, trade.ticker, trade.exitTimestamp, exactExitPrice);
+      trade.ftfcExit = {
+        timeframes: r.timeframes, run: r.runLength, confirmed: r.confirmed, direction: r.direction,
+        timeframesInRun: r.timeframesInRun, priceAtExit: r.priceAtEntry ?? null,
+        higherFrom: r.higherFrom || null,
+        higherWhy: r.higherWhy && Object.keys(r.higherWhy).length ? r.higherWhy : null,
+        ruleVersion: FTFC_RULE_VERSION,
+      };
+    } catch (err) {
+      console.log(`FTFC-at-exit enrichment failed for ${trade.ticker}:`, err.message);
+    }
+  }
+  return trades;
+}
+
 // Looks up the underlying stock's actual price at entry and exit for each
 // newly-matched trade, since Schwab's option data never includes it. Runs
 // one at a time (not in parallel) to stay comfortably within Schwab's rate
@@ -586,6 +613,7 @@ async function syncOnce() {
       if (trial.newPending.length) {
         await enrichWithUnderlyingPrices(token, trial.newPending);
         await enrichWithFtfc(token, trial.newPending);
+        await enrichWithFtfcExit(token, trial.newPending);
         await enrichWithReplayData(token, trial.newPending);
         await enrichWithStrategy(trial.newPending);
         await enrichWithStopRule(token, trial.newPending);
@@ -843,6 +871,7 @@ async function backfillOnce(daysBack) {
         const batch = newPending.slice(i, i + ENRICH_BATCH);
         await enrichWithUnderlyingPrices(token, batch);
         await enrichWithFtfc(token, batch);
+        await enrichWithFtfcExit(token, batch);
         await enrichWithReplayData(token, batch);
         await enrichWithStrategy(batch);
         await enrichWithStopRule(token, batch);
@@ -985,5 +1014,5 @@ function startAutoSync(intervalCron = '*/5 * * * *') {
 module.exports = { FTFC_RULE_VERSION, startAutoSync, runScheduledTick, runSyncCheck, runBackfill, resumeBackfillIfNeeded,
                    resetSyncState, jobRunning, withExceptions, withoutQueueCollisions,
                    enrichWithUnderlyingPrices, priceWithProvenance,
-                   enrichWithFtfc, enrichWithReplayData, enrichWithStopRule, enrichWithStrategy,
+                   enrichWithFtfc, enrichWithFtfcExit, enrichWithReplayData, enrichWithStopRule, enrichWithStrategy,
                    applyClassificationToTrade };
